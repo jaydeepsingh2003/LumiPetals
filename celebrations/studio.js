@@ -64,6 +64,62 @@ import {checkout, request} from './checkout.js?v=7';
   };
   years.disabled = $('#age').hidden = shower;
   const edited = new Set();
+  const sourceValues = {};
+  const translationCache = new Map();
+  let translateSeq = 0;
+
+  async function translateText(text, targetLang) {
+    const clean = (text || '').trim();
+    if (!clean) return '';
+    const tl = targetLang === 'hinglish' ? 'en' : targetLang;
+    const cacheKey = 'tr|' + tl + '|' + clean;
+    if (translationCache.has(cacheKey)) return translationCache.get(cacheKey);
+    try {
+      const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
+        encodeURIComponent(tl) + '&dt=t&q=' + encodeURIComponent(clean);
+      const res = await fetch(url, {signal: AbortSignal.timeout(6000)});
+      if (!res.ok) return clean;
+      const data = await res.json();
+      const out = Array.isArray(data?.[0]) ? data[0].map(part => part?.[0] || '').join('').trim() : '';
+      const result = out || clean;
+      translationCache.set(cacheKey, result);
+      return result;
+    } catch {
+      return clean;
+    }
+  }
+
+  async function transliterateName(text, targetLang) {
+    const clean = (text || '').trim();
+    if (!clean) return '';
+    if (targetLang === 'en' || targetLang === 'hinglish') {
+      if (/^[\x00-\x7F]+$/.test(clean)) return clean;
+      return translateText(clean, 'en');
+    }
+    if (!/[a-zA-Z]/.test(clean)) {
+      return translateText(clean, targetLang);
+    }
+    const itc = targetLang === 'hi' ? 'hi-t-i0-und' : targetLang === 'kn' ? 'kn-t-i0-und' : '';
+    if (!itc) return clean;
+    const cacheKey = 'tl|' + itc + '|' + clean;
+    if (translationCache.has(cacheKey)) return translationCache.get(cacheKey);
+    try {
+      const url = 'https://inputtools.google.com/request?text=' + encodeURIComponent(clean) +
+        '&itc=' + encodeURIComponent(itc) + '&num=1&cp=0&cs=1&ie=utf-8&oe=utf-8&app=demopage';
+      const res = await fetch(url, {signal: AbortSignal.timeout(5000)});
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.[0] === 'SUCCESS' && Array.isArray(data[1])) {
+          const out = data[1].map(entry => entry?.[1]?.[0] || entry?.[0] || '').join(' ').replace(/\s+([,&])/g, '$1').trim();
+          if (out) {
+            translationCache.set(cacheKey, out);
+            return out;
+          }
+        }
+      }
+    } catch {}
+    return translateText(clean, targetLang);
+  }
   const draftKey='lp-celebration-v2-'+(shower?'BS':'BD');
   const inputs=[person,years,day,hour,venue,note,palette,lettering];
   const undo=[],redo=[];
@@ -219,6 +275,7 @@ import {checkout, request} from './checkout.js?v=7';
   $('#restore').onclick=()=>{
     checkpoint();
     edited.clear();
+    for (const k of Object.keys(sourceValues)) delete sourceValues[k];
     person.value=copy.sample[Number(shower)];venue.value=copy.sample[2];
     years.value=defaultAge(key);
     day.value=sample.day;hour.value=sample.hour;
@@ -226,16 +283,51 @@ import {checkout, request} from './checkout.js?v=7';
     openCard(false);update();remember();
     $('#export-status').textContent='Design reset. Choose Undo to bring your changes back.';
   };
-  language.onchange = () => {
+  language.onchange = async () => {
     if(!guest)checkpoint();
-    const next = languages[language.value];
+    const targetLang = language.value;
+    const next = languages[targetLang];
+    const mySeq = ++translateSeq;
+
     if (!guest && !edited.has(person)) person.value = next.sample[Number(shower)];
     if (!guest && !edited.has(venue)) venue.value = next.sample[2];
+
     const url = urlFor(key);
     if (guest) url.hash = location.hash;
     history.replaceState(null,'',url);
     localise();
     if(!guest)remember();
+
+    // Auto-translate / transliterate any user-edited text fields into the selected language
+    if (!guest) {
+      const jobs = [];
+      if (edited.has(person) && (sourceValues.person || person.value.trim())) {
+        const src = sourceValues.person || person.value.trim();
+        sourceValues.person = src;
+        jobs.push(transliterateName(src, targetLang).then(res => [person, res]));
+      }
+      if (edited.has(venue) && (sourceValues.venue || venue.value.trim())) {
+        const src = sourceValues.venue || venue.value.trim();
+        sourceValues.venue = src;
+        jobs.push(translateText(src, targetLang).then(res => [venue, res]));
+      }
+      if (edited.has(note) && (sourceValues.message || note.value.trim())) {
+        const src = sourceValues.message || note.value.trim();
+        sourceValues.message = src;
+        jobs.push(translateText(src, targetLang).then(res => [note, res]));
+      }
+      if (jobs.length) {
+        $('#export-status').textContent = 'Translating your details to ' + next.label + '…';
+        const results = await Promise.all(jobs);
+        if (mySeq !== translateSeq) return;
+        for (const [field, value] of results) {
+          if (value) field.value = value.slice(0, field.maxLength > 0 ? field.maxLength : value.length);
+        }
+        update();
+        remember();
+        $('#export-status').textContent = 'Translated to ' + next.label + '.';
+      }
+    }
   };
   function openCard(open) {
     resetTilt();
@@ -308,6 +400,7 @@ import {checkout, request} from './checkout.js?v=7';
   form.oninput = e => {
     checkpoint(e.target);
     edited.add(e.target);
+    if ([person,venue,note].includes(e.target)) sourceValues[e.target.name] = e.target.value.trim();
     if ([note,venue,day,hour].includes(e.target) && !cover.hidden)openCard(true);
     update();remember();
   };
