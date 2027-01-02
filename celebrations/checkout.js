@@ -105,7 +105,10 @@ export function checkout(form,readCard) {
       enabled=data.enabled;
       pay.hidden=!!item.paid || !!item.result;
       pay.classList.toggle('unavailable',!enabled);
-      pay.textContent=data.test && enabled?'Razorpay test checkout · ₹49':'Pay ₹49 with Razorpay';
+      const rupees = Math.round((data.amount || 4900) / 100);
+      pay.textContent=data.test && enabled?'Razorpay test checkout · ₹'+rupees:'Pay ₹'+rupees+' with Razorpay';
+      const priceEl = $('#inclusions strong');
+      if (priceEl) priceEl.textContent = 'Included for ₹'+rupees;
       check.hidden=!item.order;
       check.textContent=item.paid?'Get my poster & link':'Check payment';
       if(!enabled)status.textContent='Razorpay checkout is currently unavailable. You can still review your invitation.';

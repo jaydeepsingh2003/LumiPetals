@@ -2,7 +2,7 @@ import {drawAccent} from './accents.js?v=3';
 import {languages} from './languages.js?v=3';
 import {designs, collection} from './catalog.js?v=3';
 
-import {checkout, request} from './checkout.js?v=7';
+import {checkout, request} from './checkout.js?v=8';
 
 (async () => {
   'use strict';
